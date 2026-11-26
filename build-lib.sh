@@ -10,9 +10,12 @@
 # This script is the release engineer's one command. Run it from a mac with the iOS toolchain,
 # authenticated to GitHub via `gh auth login`.
 #
-# Ordering rule (do not reorder): build zip -> local file:// lint -> create Release with zip
-# -> remote spec lint -> pod repo push. Never push a podspec whose :http asset is not yet live.
-# Any content change REQUIRES a version bump (CocoaPods caches by version + checksum).
+# Ordering rule (do not reorder): build zip -> local file:// lint -> SPM zips + Package.swift
+# rewrite -> commit + push the release commit -> draft Release on that commit with every asset ->
+# publish it (this creates the tag, once) -> pod repo push. Never push a podspec whose :http asset
+# is not yet live, and never create the tag before the release commit exists: SPM reads
+# Package.swift from the tag, so the tag must be born on the commit that points at this version's
+# binaries. Any content change REQUIRES a version bump (CocoaPods caches by version + checksum).
 
 set -euo pipefail
 
@@ -56,6 +59,31 @@ gh auth status >/dev/null 2>&1 || { echo "ERROR: not authenticated to GitHub. Ru
 
 cd "$SCRIPT_DIR"
 
+# ----- 0. git preconditions --------------------------------------------------------------------
+# Step 6c commits the release files and pushes main, and the release tag is created on that
+# commit. main has no branch protection, so the script must never push anything but its own
+# release commit. Start from main exactly at origin/main -- or one commit ahead when that commit is
+# a "chore: record the X release artefacts" left by a run whose push failed -- with nothing
+# modified or untracked except the files a release edits. Untracked files count: anything new
+# under hyperswitchSDK/ would ship in the pod zip (built from disk) but not in the SPM tag.
+RELEASE_FILES_RE='^(Package\.swift|hyperswitchSDK/Shared/Version\.swift|peachpayments-hyperswitch-ios(-lite|-authentication)?\.podspec|hyperswitch-sdk-ios-[0-9.]+\.zip)$'
+echo "==> Checking git state"
+git fetch -q origin
+[ "$(git rev-parse --abbrev-ref HEAD)" = "main" ] || { echo "ERROR: run releases from main (currently on $(git rev-parse --abbrev-ref HEAD))."; exit 1; }
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+    if [ "$(git rev-parse HEAD~1 2>/dev/null)" = "$(git rev-parse origin/main)" ] \
+       && git log -1 --format=%s | grep -qE '^chore: record the [0-9.]+ release artefacts$'; then
+        echo "    resuming: local main carries one unpushed release commit"
+    else
+        echo "ERROR: local main must equal origin/main (it is $(git rev-list --count origin/main..HEAD) ahead," \
+             "$(git rev-list --count HEAD..origin/main) behind). Push, drop or move other commits first;" \
+             "only an unpushed 'chore: record the X release artefacts' commit may be ahead."
+        exit 1
+    fi
+fi
+stray=$(git status --porcelain | cut -c4- | grep -vE "$RELEASE_FILES_RE" || true)
+[ -z "$stray" ] || { printf "ERROR: changes outside the release files (modified or untracked) would ship in the release:\n%s\n" "$stray"; exit 1; }
+
 # ----- 1. version lockstep ---------------------------------------------------------------------
 # The main podspec's version is authoritative. lite + authentication + Version.swift are rewritten
 # to match so all three pods share ONE zip / tag / URL (single download, single cached source).
@@ -66,6 +94,25 @@ ZIP="hyperswitch-sdk-ios-${VERSION}.zip"
 ASSET_URL="https://github.com/${FORK_SLUG}/releases/download/${TAG}/${ZIP}"
 
 echo "==> Release version ${VERSION} (tag ${TAG}, asset ${ZIP})"
+
+# A published version is immutable. Refuse now, before anything is built, committed or pushed --
+# checking only at step 7 let a re-run push a second release commit to main first. (A DRAFT of
+# this version is fine: step 7 resumes it.)
+if gh release view "$TAG" --repo "$FORK_SLUG" >/dev/null 2>&1 \
+   && [ "$(gh release view "$TAG" --repo "$FORK_SLUG" --json isDraft -q .isDraft)" != "true" ]; then
+    echo "ERROR: ${TAG} is already published. Released versions are immutable: bump the version in ${MAIN_PODSPEC}."
+    echo "    If a previous run published ${TAG} and then failed while pushing the pods, push them"
+    echo "    by hand instead of re-running: for each podspec, \`${POD} repo push ${SPEC_REPO_NAME} <podspec>"
+    echo "    --allow-warnings --skip-import-validation --sources=${SPEC_REPO_URL},https://cdn.cocoapods.org/\`"
+    exit 1
+fi
+# The tag must not exist yet: publishing the draft would then reuse it as-is, ignoring the release
+# commit we target, and nothing could fix it afterwards. (A draft Release never creates a tag.)
+if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG}")" ]; then
+    echo "ERROR: tag ${TAG} already exists on origin without a published Release (e.g. left by the"
+    echo "    old retag flow). Delete it only if nobody can have resolved it, or bump the version."
+    exit 1
+fi
 
 lockstep_version() {        # $1 = podspec path
     local current; current=$(read_podspec_version "$1")
@@ -127,6 +174,8 @@ fi
 # package source from the git tag, where this build artifact is not committed, so it needs the
 # bundle as a binary artifact instead. Must run after the bundle is built, and before
 # spm-release.sh, which zips every xcframework under Frameworks/Core and Frameworks/ReactNative.
+# (ThreeDS_SDK and HyperswitchScanCard are not zipped per release: Package.swift takes them from
+# the vendor-frameworks release.)
 "${SCRIPT_DIR}/frameworkgen/scripts/js-bundle-xcframework.sh"
 
 # ----- 3b. the core subspec must be self-contained ---------------------------------------------
@@ -160,21 +209,34 @@ fi
 echo "    core is self-contained"
 
 # ----- 4. fetch the non-reproducible vendored xcframeworks ------------------------------------
-# ThreeDS_SDK + HyperswitchScanCard are vendored binaries; pull them from the vendor-frameworks
-# release if they are not already present on disk.
+# ThreeDS_SDK + HyperswitchScanCard are vendored binaries. CocoaPods ships them inside the pod zip
+# (built from disk); SPM downloads them from the vendor-frameworks release by url + checksum in
+# Package.swift. To guarantee both ship the SAME bytes, never trust a copy already on disk: always
+# download the release asset, require its checksum to equal the one Package.swift pins, and unpack
+# a fresh copy over whatever was there.
 ensure_vendored() {        # $1 = relative path to .xcframework  $2 = asset name in vendor release
     local path="$1" asset="$2"
-    if [ -d "$path" ]; then
-        echo "    present: $path"
-        return
-    fi
-    echo "    fetching $asset from release ${VENDOR_FRAMEWORKS_TAG}"
+    local name; name=$(basename "$path" .xcframework)
     local dest_dir; dest_dir=$(dirname "$path")
+    local tmp; tmp=$(mktemp -d)
+    echo "    fetching $asset from release ${VENDOR_FRAMEWORKS_TAG}"
+    gh release download "$VENDOR_FRAMEWORKS_TAG" --repo "$FORK_SLUG" --pattern "$asset" --dir "$tmp" --clobber
+    local got want
+    got=$(swift package compute-checksum "$tmp/$asset")
+    want=$(grep -A3 "name: \"${name}\"" Package.swift | sed -n 's/.*checksum: "\([0-9a-f]*\)".*/\1/p' | head -1)
+    if [ -z "$want" ] || [ "$got" != "$want" ]; then
+        echo "ERROR: $asset on ${VENDOR_FRAMEWORKS_TAG} has checksum ${got:-?}, but Package.swift pins ${want:-nothing}"
+        echo "    for ${name}. CocoaPods and SPM would ship different binaries; fix Package.swift or the release."
+        rm -rf "$tmp"; exit 1
+    fi
     mkdir -p "$dest_dir"
-    gh release download "$VENDOR_FRAMEWORKS_TAG" --repo "$FORK_SLUG" --pattern "$asset" --dir "$dest_dir" --clobber
-    ( cd "$dest_dir" && unzip -oq "$asset" && rm -f "$asset" )
+    rm -rf "$path"
+    ( cd "$dest_dir" && unzip -oq "$tmp/$asset" )
+    [ -d "$path" ] || { echo "ERROR: $asset did not contain ${name}.xcframework at its root."; rm -rf "$tmp"; exit 1; }
+    rm -rf "$tmp"
+    echo "    verified ${name} (${got:0:16}...) matches Package.swift; unpacked fresh"
 }
-echo "==> Ensuring vendored xcframeworks present"
+echo "==> Fetching and verifying vendored xcframeworks"
 ensure_vendored "frameworkgen/3ds/Frameworks/ThreeDS_SDK.xcframework" "ThreeDS_SDK.xcframework.zip"
 ensure_vendored "frameworkgen/scanCard/Frameworks/HyperswitchScanCard.xcframework" "HyperswitchScanCard.xcframework.zip"
 
@@ -249,38 +311,59 @@ for podspec in "${PODSPECS[@]}"; do
 done
 [ "$lint_status" -eq 0 ] || { echo "ERROR: local lint failed; not publishing."; exit 1; }
 
-# ----- 7. create / update the GitHub Release and upload the zip --------------------------------
-echo "==> Publishing GitHub Release ${TAG} on ${FORK_SLUG}"
-if gh release view "$TAG" --repo "$FORK_SLUG" >/dev/null 2>&1; then
-    gh release upload "$TAG" "$ZIP_ABS" --repo "$FORK_SLUG" --clobber
-else
-    gh release create "$TAG" "$ZIP_ABS" --repo "$FORK_SLUG" \
-        --title "$TAG" --notes "Peach Hyperswitch iOS SDK ${VERSION}"
-fi
-echo "    asset live at ${ASSET_URL}"
+# ----- 6b. Swift Package Manager artifacts + Package.swift rewrite ------------------------------
+# One zip + checksum per xcframework, and every binaryTarget in Package.swift rewritten to this
+# release's url:s. The urls are known before the Release exists
+# (.../releases/download/${TAG}/<name>.xcframework.zip), so this runs BEFORE anything is
+# published: a failure here stops the run with nothing public, and nothing to undo.
+# There is deliberately no way to skip this. The tag is created once and never moves, so a
+# release published without the rewrite would pair this version's sources with the previous
+# binaries permanently, and SPM consumers on a `from:` range would pick it up.
+echo "==> Building SPM artifacts"
+"${SCRIPT_DIR}/frameworkgen/scripts/spm-release.sh" "$VERSION" "$FORK_SLUG" "$TAG" "$VENDOR_FRAMEWORKS_TAG" \
+    || { echo "ERROR: spm-release.sh failed. Nothing has been published; fix it and re-run."; exit 1; }
 
-# ----- 7b. Swift Package Manager assets ---------------------------------------------------------
-# One zip + checksum per xcframework, and Package.swift rewritten from path: to url:/checksum:.
-# SPM reads Package.swift from the TAG, so the rewrite has to be committed before the tag moves.
-# Non-fatal on purpose. spm-release.sh rewrites Package.swift from path: to url:, and that
-# rewrite is committed -- so on the next release there are no path: entries left and the
-# script exits non-zero. It used to abort the whole run here, leaving a GitHub Release
-# published but the podspecs unpushed: a half-released version nobody could resolve. The
-# pods are the product; SPM is additional, so a failure here must not block step 8.
-if [ "${SKIP_SPM:-0}" != "1" ]; then
-    echo "==> Building SPM artifacts"
-    if "${SCRIPT_DIR}/frameworkgen/scripts/spm-release.sh" "$VERSION" "$FORK_SLUG" "$TAG"; then
-        for zip_file in "${SCRIPT_DIR}"/spm-artifacts/*.xcframework.zip; do
-            gh release upload "$TAG" "$zip_file" --repo "$FORK_SLUG" --clobber
-        done
-        echo "    SPM binary targets uploaded to ${TAG}"
-    else
-        echo "    WARNING: SPM artifacts skipped (spm-release.sh failed)."
-        echo "    Package.swift still points at the previous release, so Swift Package Manager"
-        echo "    consumers stay on it. CocoaPods is unaffected. Re-run spm-release.sh against a"
-        echo "    path-based Package.swift to restore SPM for ${VERSION}."
-    fi
+# ----- 6c. commit and push the release commit --------------------------------------------------
+# The tag created in step 7 points at THIS commit, so it must already hold the rewritten
+# Package.swift, the lockstepped podspecs and Version.swift. Merchants resolve tags, not main, so
+# the minutes in which main points at not-yet-published assets affect nobody.
+echo "==> Committing the ${VERSION} release files"
+git add Package.swift "$VERSION_SWIFT" "${PODSPECS[@]}"
+if git diff --cached --quiet; then
+    echo "    nothing to commit (release files already committed)"
+else
+    git commit -q -m "chore: record the ${VERSION} release artefacts"
 fi
+git push -q origin HEAD:main
+RELEASE_COMMIT=$(git rev-parse HEAD)
+echo "    release commit ${RELEASE_COMMIT:0:8} pushed to main"
+
+# ----- 7. GitHub Release: draft with every asset, then publish (creates the tag) ----------------
+# A draft Release has no public tag and its assets are not downloadable, so uploading into a
+# draft is invisible to merchants. Publishing it creates ${TAG} ONCE, on the release commit, with
+# every asset already in place. The tag never moves, so no SwiftPM cache ever records a wrong
+# revision for it.
+ASSETS=("$ZIP_ABS" "${SCRIPT_DIR}"/spm-artifacts/*.xcframework.zip)
+echo "==> GitHub Release ${TAG} on ${FORK_SLUG} (${#ASSETS[@]} asset(s))"
+if gh release view "$TAG" --repo "$FORK_SLUG" >/dev/null 2>&1; then
+    if [ "$(gh release view "$TAG" --repo "$FORK_SLUG" --json isDraft -q .isDraft)" != "true" ]; then
+        echo "ERROR: ${TAG} is already published. Released versions are immutable: bump the version."
+        echo "    If a previous run published ${TAG} and then failed while pushing the pods, push them"
+        echo "    by hand instead of re-running: for each podspec, \`${POD} repo push ${SPEC_REPO_NAME} <podspec>"
+        echo "    --allow-warnings --skip-import-validation --sources=${SPEC_REPO_URL},https://cdn.cocoapods.org/\`"
+        exit 1
+    fi
+    echo "    resuming the existing draft"
+    gh release edit "$TAG" --repo "$FORK_SLUG" --target "$RELEASE_COMMIT" >/dev/null
+    gh release upload "$TAG" "${ASSETS[@]}" --repo "$FORK_SLUG" --clobber
+else
+    gh release create "$TAG" "${ASSETS[@]}" --repo "$FORK_SLUG" --draft \
+        --target "$RELEASE_COMMIT" --title "$TAG" --notes "Peach Hyperswitch iOS SDK ${VERSION}"
+fi
+gh release edit "$TAG" --repo "$FORK_SLUG" --draft=false >/dev/null
+tagged=$(git ls-remote origin "refs/tags/${TAG}" | cut -f1)
+[ "$tagged" = "$RELEASE_COMMIT" ] || { echo "ERROR: ${TAG} points at ${tagged:-nothing}, expected ${RELEASE_COMMIT}."; exit 1; }
+echo "    published; ${TAG} -> ${RELEASE_COMMIT:0:8}; asset live at ${ASSET_URL}"
 
 # ----- 8. remote gate + publish podspecs -------------------------------------------------------
 # Register the spec repo locally if needed.
@@ -298,28 +381,22 @@ for podspec in "${PODSPECS[@]}"; do
 done
 
 rm -f "$ZIP_ABS"
+
 cat <<EOF
 
 ================================================================================
-NOT DONE YET -- Swift Package Manager still points at the previous release.
+${VERSION} released: CocoaPods and Swift Package Manager.
 
-spm-release.sh rewrote Package.swift in the working tree, but \`gh release create\`
-tagged ${TAG} at the remote's HEAD, which is the commit BEFORE that rewrite. SPM
-reads Package.swift from the TAG, so until the rewrite is committed and the tag
-moved, anyone depending on ${VERSION} resolves the previous version's URLs.
-CocoaPods is unaffected -- it fetches the release asset, which is already correct.
+${TAG} was created once, on the release commit ${RELEASE_COMMIT:0:8}, with every asset
+already uploaded. There is no retag step.
 
-Run:
+  git pull --ff-only   # pick up the pod repo push commits
 
-  git add Package.swift hyperswitchSDK/Shared/Version.swift *.podspec
-  git commit -m "chore: record the ${VERSION} release artefacts"
-  git fetch origin && git merge --ff-only origin/main   # pick up the pod repo push commits
-  git tag -f ${TAG} HEAD
-  git push origin main && git push origin -f ${TAG}
+Then verify in XCODE, not with \`swift package resolve\` (resolve has passed while
+Xcode failed before -- see fa9ea56a): a clean app depending on exact ${VERSION},
+built in the Release configuration.
 
-Then confirm a consumer resolves it:
-
-  swift package resolve   # in a scratch package depending on ${VERSION}
+Only after that passes, release the Flutter packages: they pin ${VERSION} exactly.
 ================================================================================
 
 EOF
