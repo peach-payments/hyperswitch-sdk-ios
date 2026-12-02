@@ -28,7 +28,8 @@ final class LogManager {
     static func initialize(publishableKey: String) {
         queue.async {
             self.publishableKey = publishableKey
-            self.loggingEndPoint = SDKEnvironment.loggingURL(for: publishableKey)
+            // customLogUrl overrides the environment default, as on Android and in JS.
+            self.loggingEndPoint = APIClient.shared.customLogUrl ?? SDKEnvironment.loggingURL(for: publishableKey)
         }
         if !publishableKey.isEmpty {
             sendLogsFromFile()

@@ -131,8 +131,11 @@ public class WalletButtonBase: UIControl {
     /// Called from HyperModule when the JS layer reports the height its content
     /// actually needs — an express row with several wallets is taller than one
     /// button.
+    ///
+    /// A height of 0 is a real value: the JS reports it when no wallet is
+    /// available, and the button collapses so the host can hide it.
     internal func updateHeight(_ height: CGFloat) {
-        guard height > 0, height != contentHeight else { return }
+        guard height >= 0, height != contentHeight else { return }
         contentHeight = height
         heightConstraint?.constant = height
         invalidateIntrinsicContentSize()
