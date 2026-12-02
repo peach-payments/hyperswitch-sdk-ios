@@ -14,6 +14,7 @@ public enum PaymentEventData {
     case formStatus(FormStatusEvent)
     case paymentMethodInfoAddress(PaymentMethodInfoAddress)
     case cvcStatus(CvcStatus)
+    case appliedOffers(AppliedOffers)
 
     public struct CardInfo: Sendable {
         public let bin: String?
@@ -106,6 +107,43 @@ public enum PaymentEventData {
         }
     }
 
+    /// An offer the backend applied to the payment after checking the card's eligibility.
+    /// `offerAmount` is in the currency's minor units, matching the payment intent.
+    public struct Offer: Sendable {
+        public let offerQuoteId: String
+        public let offerAmount: Int
+        public let currency: String
+        public let code: String
+        public let title: String
+        public let description: String
+
+        static func from(_ map: [String: Any]) -> Offer {
+            Offer(
+                offerQuoteId: map["offerQuoteId"] as? String ?? "",
+                // Numbers cross the React Native bridge as NSNumber, which may be
+                // double-backed; intValue accepts either.
+                offerAmount: (map["offerAmount"] as? NSNumber)?.intValue ?? 0,
+                currency: map["currency"] as? String ?? "",
+                code: map["code"] as? String ?? "",
+                title: map["title"] as? String ?? "",
+                description: map["description"] as? String ?? ""
+            )
+        }
+    }
+
+    /// Offers applied to the payment. A single offer is auto-applied today, so this
+    /// carries at most one element, but it is a list so that more can be added without
+    /// a breaking change. Empty when no offer applies.
+    public struct AppliedOffers: Sendable {
+        public let offers: [Offer]
+
+        static func from(_ map: [String: Any]) -> AppliedOffers {
+            AppliedOffers(
+                offers: (map["offers"] as? [[String: Any]])?.map(Offer.from) ?? []
+            )
+        }
+    }
+
     public static func from(type: String, payload: [String: Any]) -> PaymentEventData? {
         switch type {
         case PaymentEventType.paymentMethodInfoCard.rawValue:
@@ -118,6 +156,8 @@ public enum PaymentEventData {
             return .paymentMethodInfoAddress(.from(payload))
         case PaymentEventType.cvcStatus.rawValue:
             return .cvcStatus(.from(payload))
+        case PaymentEventType.appliedOffersInfo.rawValue:
+            return .appliedOffers(.from(payload))
         default:
             return nil
         }
