@@ -13,6 +13,7 @@ public enum PaymentEventType: String, CaseIterable, Sendable {
     case formStatus = "FORM_STATUS"
     case paymentMethodInfoBillingAddress = "PAYMENT_METHOD_INFO_BILLING_ADDRESS"
     case cvcStatus = "CVC_STATUS"
+    case appliedOffersInfo = "APPLIED_OFFERS_INFO"
 }
 
 public struct PaymentEvent {
