@@ -68,53 +68,53 @@ let package = Package(
         // then had no JavaScript to run. Built by frameworkgen/scripts/js-bundle-xcframework.sh.
         .binaryTarget(
             name: "HyperswitchJS",
-            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.9.1/HyperswitchJS.xcframework.zip",
-            checksum: "d4ac8848cf82108a2da1b3ef7d4fa4dc8dc2bbbff5f154c751739a4e6da0d5c8"
+            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.10.0/HyperswitchJS.xcframework.zip",
+            checksum: "4ba01e62f9bf1cc315badc3f864dd51c2e49f37b1dba89e15f7802a3412cbfb9"
         ),
         .binaryTarget(
             name: "RNInAppBrowser",
-            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.9.1/RNInAppBrowser.xcframework.zip",
-            checksum: "fd9bd065917ee81878d6f93c41feb0395ee2b9f4b0e167aa6b8c6d34fbe24bde"
+            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.10.0/RNInAppBrowser.xcframework.zip",
+            checksum: "b064ef0c403dbc1236d9617357062e155c6a7df704df5633f8aae3d4fbea6d60"
         ),
         .binaryTarget(
             name: "RNSVG",
-            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.9.1/RNSVG.xcframework.zip",
-            checksum: "a847e8c65265a87c8f645150910187799f3c5b9cc0405703b9ba8fc75d69e02d"
+            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.10.0/RNSVG.xcframework.zip",
+            checksum: "fddcd4e33d277587e23697ea412ed4b00f2429532bf628da70cc8f4fd63169c6"
         ),
         .binaryTarget(
             name: "React",
-            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.9.1/React.xcframework.zip",
-            checksum: "202ac4af1210f38255c9c294513e3438914a7aa24100c4f0afeba23ff2759b52"
+            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.10.0/React.xcframework.zip",
+            checksum: "832aa711d933f9380e453b1ae8d8dc1b5e7415b4bacf86672df7d58b9ae8be07"
         ),
         .binaryTarget(
             name: "ReactNativeHeaders",
-            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.9.1/ReactNativeHeaders.xcframework.zip",
-            checksum: "2fb02abb28d3287976ee78ee8e6044967e9ea6596750953d5e7a847b5ada7d09"
+            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.10.0/ReactNativeHeaders.xcframework.zip",
+            checksum: "41fb37b737d74465a41dea23c8418a3f5018c2bdf013b631f34c42883c058d2e"
         ),
         .binaryTarget(
             name: "ReactAppDependencyProvider",
-            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.9.1/ReactAppDependencyProvider.xcframework.zip",
-            checksum: "2b8736e05998e8b5395a5823bf623450ec0dd9c4ccfe5668268d009004878ade"
+            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.10.0/ReactAppDependencyProvider.xcframework.zip",
+            checksum: "2c65e8b881bfffd6993ec6ccf611fc1ec2bc24e3779aa4b2b9b25fc651c3da37"
         ),
         .binaryTarget(
             name: "ReactCodegen",
-            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.9.1/ReactCodegen.xcframework.zip",
-            checksum: "a65164f74c950c27e037bcf83071c330b9798e090f8eeb0c89c7f5b9c7a1bc21"
+            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.10.0/ReactCodegen.xcframework.zip",
+            checksum: "eccf436751fd1225e7059c937cd29b54c7dbaa56d5ebcd3b8d73a5ebb99dda4e"
         ),
         .binaryTarget(
             name: "ReactNativeDependencies",
-            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.9.1/ReactNativeDependencies.xcframework.zip",
-            checksum: "aa356eaf0c8f03bd2f1ba36b64e80e5afa351c98b85bbed087f55d0a7c2103ba"
+            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.10.0/ReactNativeDependencies.xcframework.zip",
+            checksum: "6735fafc3e4e841c60852ee5ad4ad9f6be901e449a4d753a76be85f438c7a6d3"
         ),
         .binaryTarget(
             name: "React_Codegen",
-            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.9.1/React_Codegen.xcframework.zip",
-            checksum: "d648e69212e934e43c8bb2663bb82c5dea67bc507754331e3b1128f097d4ac5e"
+            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.10.0/React_Codegen.xcframework.zip",
+            checksum: "2040db6178d9edab419cafa6cfd48491328d1b63ffdf2b6cb58c52f6400903d4"
         ),
         .binaryTarget(
             name: "hermesvm",
-            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.9.1/hermesvm.xcframework.zip",
-            checksum: "4cf84c3922b88653dac92be1545b78015796a297d76d207bab1bb349e97d5132"
+            url: "https://github.com/peach-payments/hyperswitch-sdk-ios/releases/download/v0.10.0/hermesvm.xcframework.zip",
+            checksum: "7aa62dcb1435982fbf44a0588f8f397bc36782538934326cbd4247d71e07bb5b"
         ),
         // SPM has no mixed-language targets, and Core carries three Objective-C React Native
         // bridge shims among its Swift. They are split out here rather than moved on disk, so
