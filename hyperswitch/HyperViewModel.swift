@@ -86,13 +86,26 @@ class HyperViewModel: ObservableObject {
     func preparePaymentSheet() {
         Task {
             do {
-                let json = try await NetworkUtility.fetchData(from: intentEndpoint(), baseUrl: backendUrl)
+                // A card-offers demo build creates its payment for the offers demo merchant directly
+                // on sandbox; every other build asks the playground, whose server only knows its
+                // default account.
+                let json = OffersDemo.isEnabled
+                    ? try await NetworkUtility.postData(
+                        to: "\(OffersDemo.backendUrl)/payments",
+                        body: OffersDemo.paymentBody(),
+                        baseUrl: backendUrl,
+                        headers: ["api-key": OffersDemo.secretKey]
+                    )
+                    : try await NetworkUtility.fetchData(from: intentEndpoint(), baseUrl: backendUrl)
                 // The playground returns `clientSecret` (and snake_case companions);
                 // the newer Hyperswitch flow expects an `sdkAuthorization` field.
                 // Accept either, and treat clientSecret as sdkAuthorization for now.
+                // Hyperswitch itself (offers demo build) answers with `client_secret` and no key.
                 guard let sdkAuthorization = (json["sdkAuthorization"] as? String)
-                        ?? (json["clientSecret"] as? String),
-                      let publishableKey = json["publishableKey"] as? String
+                        ?? (json["clientSecret"] as? String)
+                        ?? (json["client_secret"] as? String),
+                      let publishableKey = (json["publishableKey"] as? String)
+                        ?? (OffersDemo.isEnabled ? OffersDemo.publishableKey : nil)
                 else {
                     throw NSError(domain: "API Error", code: 500, userInfo: [NSLocalizedDescriptionKey: "Missing required fields"])
                 }
@@ -108,7 +121,13 @@ class HyperViewModel: ObservableObject {
                     let hyperswitchConfiguration = HyperswitchConfiguration(
                         publishableKey: publishableKey,
                         profileId: profileId,
-                        customEndpoints: .commonEndpoint(DemoConfig.shared.sdkBackendUrl ?? self.currentEnvironment.sdkBackendUrl)
+                        // An offers demo build ignores the sdkBackendUrl launch arg: its payment
+                        // belongs to the sandbox demo merchant, whatever launched it.
+                        customEndpoints: .commonEndpoint(
+                            OffersDemo.isEnabled
+                                ? OffersDemo.backendUrl
+                                : (DemoConfig.shared.sdkBackendUrl ?? self.currentEnvironment.sdkBackendUrl)
+                        )
                     )
                     let paymentSessionConfiguration = PaymentSessionConfiguration(sdkAuthorization: sdkAuthorization)
 
@@ -183,6 +202,52 @@ class HyperViewModel: ObservableObject {
                 }
             }
         }
+    }
+}
+
+/// Card-offers demo builds only (Peach staff / TestFlight / Appetize). The keys come from the
+/// OFFERS_DEMO_* build settings passed to xcodebuild and land in Info.plist; never commit them.
+/// Unset, they expand to "" and the app behaves exactly as before.
+enum OffersDemo {
+    private static func info(_ key: String) -> String {
+        (Bundle.main.object(forInfoDictionaryKey: key) as? String) ?? ""
+    }
+
+    static let secretKey = info("OffersDemoSecretKey")
+    static let publishableKey = info("OffersDemoPublishableKey")
+    static let profileId = info("OffersDemoProfileId")
+    static var isEnabled: Bool { !secretKey.isEmpty }
+
+    /// The demo merchant is a sandbox merchant, so the build always talks to sandbox.
+    static let backendUrl = HyperViewModel.environments[0].sdkBackendUrl
+
+    /// The playground's default mobile payment (R65.00), for the card-offers demo merchant.
+    static func paymentBody() -> [String: Any] {
+        let contact: [String: Any] = [
+            "address": [
+                "line1": "123 Main Street", "line2": "Apt 4B", "city": "Cape Town",
+                "state": "Western Cape", "zip": "8001", "country": "ZA",
+                "first_name": "John", "last_name": "Doe",
+            ],
+            "phone": ["number": "0821234567", "country_code": "+27"],
+            "email": "john.doe@example.com",
+        ]
+        return [
+            "amount": 6500,
+            "currency": "ZAR",
+            "confirm": false,
+            "capture_method": "automatic",
+            "authentication_type": "three_ds",
+            "description": "MSDK card offers demo",
+            "profile_id": profileId,
+            "return_url": "https://playground.sandbox-next.peachpayments.com/flows/simple-purchase?status=complete",
+            "customer": [
+                "id": "cus_returning_customer", "email": "customer@example.com",
+                "name": "Test Customer", "phone": "+27123456789",
+            ],
+            "billing": contact,
+            "shipping": contact,
+        ]
     }
 }
 
