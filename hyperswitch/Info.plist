@@ -30,6 +30,12 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>OffersDemoProfileId</key>
+	<string>$(OFFERS_DEMO_PROFILE_ID)</string>
+	<key>OffersDemoPublishableKey</key>
+	<string>$(OFFERS_DEMO_PUBLISHABLE_KEY)</string>
+	<key>OffersDemoSecretKey</key>
+	<string>$(OFFERS_DEMO_SECRET_KEY)</string>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UIAppFonts</key>
